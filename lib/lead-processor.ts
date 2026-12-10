@@ -347,6 +347,8 @@ export async function processCandidateLead(
     }
   }
 
+  let lastDbErrorMsg: string | null = null;
+
   if (!candidateData) {
     const { data: insertedFull, error: errFull } = await supabase
       .from('candidates')
@@ -356,6 +358,7 @@ export async function processCandidateLead(
     if (insertedFull && insertedFull.length > 0) {
       candidateData = insertedFull[0];
     } else {
+      lastDbErrorMsg = errFull?.message || null;
       console.warn('Full payload insert warning:', errFull?.message);
 
       delete payload.meta_feedback_status;
@@ -400,20 +403,17 @@ export async function processCandidateLead(
     }
   }
 
-  // Fallback virtual candidate ID if DB is unreachable
+  // Do not generate fake non-UUID IDs if DB insert fails; surface the error instead
   if (!candidateData || !candidateData.id) {
-    candidateData = {
-      id: `cand_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      name,
-      email,
-      role: screening.normalizedRole,
-    };
+    throw new Error(
+      `Failed to save candidate "${email}" to Supabase database${lastDbErrorMsg ? `: ${lastDbErrorMsg}` : '.'}`
+    );
   }
 
   const baseUrl = getAppBaseUrl(req);
   const uploadUrl = `${baseUrl}/upload?id=${candidateData.id}&name=${encodeURIComponent(
     name
-  )}&role=${encodeURIComponent(screening.normalizedRole)}`;
+  )}&email=${encodeURIComponent(email)}&role=${encodeURIComponent(screening.normalizedRole)}`;
 
   let emailDispatched = false;
   let whatsappDispatched = false;

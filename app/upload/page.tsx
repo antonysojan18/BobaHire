@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 const MAX_BYTES = 1 * 1024 * 1024;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SCATTER = [
   { left: '-4%', top: '2%', size: 180, rotate: -12, opacity: 0.2, delay: 0, duration: 11 },
@@ -33,6 +34,7 @@ function UploadForm() {
   const searchParams = useSearchParams();
   const candidateId = searchParams.get('id');
   const candidateName = searchParams.get('name') || 'Candidate';
+  const candidateEmail = searchParams.get('email') || '';
   const roleTitle = searchParams.get('role') || 'Open Position';
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -119,17 +121,47 @@ function UploadForm() {
         throw new Error('Failed to generate public resume URL from storage.');
       }
 
-      // 2. Immediately associate resume_url with candidate record
-      const { error: updateError } = await supabase
-        .from('candidates')
-        .update({
-          resume_url: resumeUrl,
-          status: 'reviewed',
-        })
-        .eq('id', candidateId);
+      // 2. Associate resume_url with candidate record (handle valid UUIDs and legacy non-UUID fallback links)
+      let resolvedCandidateId = candidateId;
+      let recordUpdated = false;
 
-      if (updateError) {
-        throw new Error(`Database update failed: ${updateError.message}`);
+      if (UUID_REGEX.test(candidateId)) {
+        const { data: updatedRows, error: updateError } = await supabase
+          .from('candidates')
+          .update({
+            resume_url: resumeUrl,
+            status: 'reviewed',
+          })
+          .eq('id', candidateId)
+          .select('id');
+
+        if (updateError) {
+          throw new Error(`Database update failed: ${updateError.message}`);
+        }
+        recordUpdated = Array.isArray(updatedRows) && updatedRows.length > 0;
+      }
+
+      if (!recordUpdated) {
+        const { data: insertedRow, error: insertError } = await supabase
+          .from('candidates')
+          .insert([
+            {
+              name: candidateName,
+              email: candidateEmail || `${candidateId}@upload.local`,
+              role: roleTitle,
+              resume_url: resumeUrl,
+              status: 'reviewed',
+            },
+          ])
+          .select('id')
+          .single();
+
+        if (insertError || !insertedRow?.id) {
+          throw new Error(
+            `Database save failed: ${insertError?.message || 'Could not create candidate record'}`
+          );
+        }
+        resolvedCandidateId = insertedRow.id;
       }
 
       // 3. Trigger and await AI evaluation
@@ -138,7 +170,7 @@ function UploadForm() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            candidateId,
+            candidateId: resolvedCandidateId,
             resumeUrl,
             role: roleTitle,
           }),
