@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import * as XLSX from 'xlsx';
 import {
@@ -103,8 +104,10 @@ interface Candidate {
 type SortKey = 'rank' | 'role' | 'location' | 'points' | 'date';
 
 export default function AdminDashboard() {
+  const router = useRouter();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
 
   // Sorting & Filtering State
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -397,9 +400,18 @@ export default function AdminDashboard() {
 
     if (error) {
       console.error('Error loading candidates:', error);
+      setDbError(
+        `Supabase query error${error.code ? ` (${error.code})` : ''}: ${error.message}`
+      );
     } else if (data) {
+      setDbError(null);
       const normalizedCandidates = (data as Candidate[]).map((c) => {
-        const q = c.questionnaire_data || {};
+        const q =
+          c.questionnaire_data &&
+          typeof c.questionnaire_data === 'object' &&
+          !Array.isArray(c.questionnaire_data)
+            ? c.questionnaire_data
+            : {};
         const qKeys = Object.keys(q).join(' ').toLowerCase();
         let targetRole = c.role;
 
@@ -485,12 +497,31 @@ export default function AdminDashboard() {
 
         const resolvedFeedbackStatus =
           c.meta_feedback_status ||
-          c.questionnaire_data?.meta_feedback_status ||
-          c.questionnaire_data?.lead_status ||
+          q.meta_feedback_status ||
+          q.lead_status ||
           null;
+
+        const safeAiEvaluation = c.ai_evaluation
+          ? {
+              ...c.ai_evaluation,
+              strengths: Array.isArray(c.ai_evaluation.strengths)
+                ? c.ai_evaluation.strengths
+                : [],
+              gaps: Array.isArray(c.ai_evaluation.gaps)
+                ? c.ai_evaluation.gaps
+                : [],
+              criteria_breakdown:
+                c.ai_evaluation.criteria_breakdown &&
+                typeof c.ai_evaluation.criteria_breakdown === 'object'
+                  ? c.ai_evaluation.criteria_breakdown
+                  : undefined,
+            }
+          : null;
 
         return {
           ...c,
+          questionnaire_data: q,
+          ai_evaluation: safeAiEvaluation,
           role: targetRole,
           ai_score: resolvedScore,
           meta_feedback_status: resolvedFeedbackStatus,
@@ -850,7 +881,10 @@ export default function AdminDashboard() {
 
       if (error) {
         console.error('Error deleting candidate:', error);
+        setDbError(`Failed to delete candidate: ${error.message}`);
         fetchCandidates();
+      } else {
+        router.refresh();
       }
       setActionProcessing(false);
       setConfirmAction(null);
@@ -871,11 +905,14 @@ export default function AdminDashboard() {
 
     if (error) {
       console.error('Error updating status:', error);
+      setDbError(`Failed to update candidate status: ${error.message}`);
       fetchCandidates();
       setActionProcessing(false);
       setConfirmAction(null);
       return;
     }
+
+    router.refresh();
 
     if (action === 'Shortlist') {
       await sendStatusEmail(candidate, 'shortlist');
@@ -1785,8 +1822,8 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
           c.role,
           c.location || '',
           c.ai_evaluation?.summary || '',
-          ...(c.ai_evaluation?.strengths || []),
-        ].some((val) => val.toLowerCase().includes(q));
+          ...(Array.isArray(c.ai_evaluation?.strengths) ? c.ai_evaluation.strengths : []),
+        ].some((val) => String(val).toLowerCase().includes(q));
 
       const matchStatus =
         statusFilter === 'all' ||
@@ -2139,6 +2176,26 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
       </header>
 
       <div className="mx-auto max-w-[1500px] space-y-8 px-5 py-8 lg:px-8">
+
+        {dbError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <XCircle className="h-5 w-5 shrink-0 text-red-600" />
+              <div>
+                <p className="font-semibold">Database Connection / Permission Error</p>
+                <p className="text-xs text-red-700">{dbError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchCandidates()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Executive Analytics Section */}
         <section>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useMemo, Suspense, type DragEvent } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import {
   AlertTriangle,
@@ -29,6 +29,7 @@ function formatSize(bytes: number) {
 }
 
 function UploadForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const candidateId = searchParams.get('id');
   const candidateName = searchParams.get('name') || 'Candidate';
@@ -113,16 +114,23 @@ function UploadForm() {
         .from('resumes')
         .getPublicUrl(cleanFileName);
 
-      const resumeUrl = urlData.publicUrl;
+      const resumeUrl = urlData?.publicUrl;
+      if (!resumeUrl) {
+        throw new Error('Failed to generate public resume URL from storage.');
+      }
 
       // 2. Immediately associate resume_url with candidate record
-      await supabase
+      const { error: updateError } = await supabase
         .from('candidates')
         .update({
           resume_url: resumeUrl,
           status: 'reviewed',
         })
         .eq('id', candidateId);
+
+      if (updateError) {
+        throw new Error(`Database update failed: ${updateError.message}`);
+      }
 
       // 3. Trigger and await AI evaluation
       try {
@@ -143,7 +151,8 @@ function UploadForm() {
         console.error('AI evaluation request failed:', evalErr);
       }
 
-      // 4. Mark as done and show animated tick success view
+      // 4. Refresh router cache and mark as done
+      router.refresh();
       setDone(true);
     } catch (err: any) {
       console.error('Upload Error:', err);

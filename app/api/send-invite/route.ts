@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { getAppBaseUrl } from '@/lib/url';

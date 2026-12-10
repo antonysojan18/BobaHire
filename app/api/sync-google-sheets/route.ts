@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { supabase } from '@/lib/supabase';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 import {
   extractGoogleSheetExportUrl,
   normalizeMetaRow,
