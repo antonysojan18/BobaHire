@@ -32,7 +32,7 @@ export const DEFAULT_SYNC_SETTINGS: UniversalSyncSettings = {
   selectedRole: 'HR Executive',
   sheets: {
     'HR Executive': {
-      sheetUrl: 'https://docs.google.com/spreadsheets/d/16QjF1zjUJ0xDv_jF6ySA8SD68DEt9yHeS9k6QcpoNOc/edit?usp=sharing',
+      sheetUrl: '',
       autoSync: false,
       lastSyncTime: null,
       lastSyncCount: 0,
@@ -179,10 +179,12 @@ export async function updateUniversalSyncSettings(
 
       if (updErr) {
         console.error('Failed to update system config in Supabase:', updErr);
+        throw new Error(`Failed to update sync settings in database: ${updErr.message}`);
       }
     } else {
       const { error: insErr } = await supabase.from('candidates').insert([
         {
+          id: crypto.randomUUID(),
           name: 'SYSTEM_SYNC_CONFIG',
           email: SYSTEM_CONFIG_EMAIL,
           role: 'SYSTEM',
@@ -192,6 +194,7 @@ export async function updateUniversalSyncSettings(
       ]);
       if (insErr) {
         console.error('Failed to insert system config in Supabase:', insErr);
+        throw new Error(`Failed to save sync settings in database: ${insErr.message}`);
       }
     }
   } catch (err) {

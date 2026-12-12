@@ -55,6 +55,16 @@ interface Candidate {
   meta_feedback_status?: string | null;
   status: string;
   resume_url: string | null;
+  score?: number | null;
+  summary?: string | null;
+  strengths?: string[] | null;
+  gaps?: string[] | null;
+  criteria_breakdown?: {
+    experience_points: number;
+    skills_points: number;
+    communication_points: number;
+    stability_education_points: number;
+  } | null;
   ai_score: number | null;
   ai_evaluation: {
     total_score?: number;
@@ -288,6 +298,9 @@ export default function AdminDashboard() {
     // Keep only failed candidates selected so user can retry cleanly
     setSelectedCandidates((prev) => prev.filter((id) => !successfulIds.includes(id)));
 
+    // Refresh leaderboard so sent email status & timestamp appear immediately
+    await fetchCandidates();
+
     if (isRateLimited) {
       alert(
         `Dispatched ${sentCount} of ${finalTargets.length} emails.\n\n⚠️ Google Security Cooldown Active (454 Too many login attempts):\nGoogle has temporarily locked new email authentications because multiple emails were sent in a short window.\n\n👉 What to do now:\nPlease pause for ~10 minutes without clicking Send so Google's temporary security lock expires. The remaining ${finalTargets.length - sentCount} unsent candidate(s) stay selected for you to retry with one click once the cooldown ends.`
@@ -484,16 +497,15 @@ export default function AdminDashboard() {
           supabase.from('candidates').update({ role: 'Cafe Staff' }).eq('id', c.id).then();
         }
 
+        const rawEval = c.ai_evaluation || q.ai_evaluation || null;
         const resolvedScore =
           typeof c.ai_score === 'number'
             ? c.ai_score
-            : typeof c.ai_evaluation?.total_score === 'number'
-              ? c.ai_evaluation.total_score
-              : null;
-
-        if (c.ai_score === null && typeof c.ai_evaluation?.total_score === 'number') {
-          supabase.from('candidates').update({ ai_score: c.ai_evaluation.total_score }).eq('id', c.id).then();
-        }
+            : typeof c.score === 'number'
+              ? c.score
+              : typeof rawEval?.total_score === 'number'
+                ? rawEval.total_score
+                : null;
 
         const resolvedFeedbackStatus =
           c.meta_feedback_status ||
@@ -501,25 +513,43 @@ export default function AdminDashboard() {
           q.lead_status ||
           null;
 
-        const safeAiEvaluation = c.ai_evaluation
+        const hasEvalFields =
+          !!rawEval ||
+          c.score !== null && c.score !== undefined ||
+          !!c.summary ||
+          Array.isArray(c.strengths) ||
+          Array.isArray(c.gaps) ||
+          !!c.criteria_breakdown;
+
+        const safeAiEvaluation = hasEvalFields
           ? {
-              ...c.ai_evaluation,
-              strengths: Array.isArray(c.ai_evaluation.strengths)
-                ? c.ai_evaluation.strengths
-                : [],
-              gaps: Array.isArray(c.ai_evaluation.gaps)
-                ? c.ai_evaluation.gaps
-                : [],
+              ...(rawEval || {}),
+              total_score:
+                rawEval?.total_score ?? (typeof c.score === 'number' ? c.score : undefined),
+              summary: rawEval?.summary || c.summary || '',
+              strengths: Array.isArray(rawEval?.strengths)
+                ? rawEval.strengths
+                : Array.isArray(c.strengths)
+                  ? c.strengths
+                  : [],
+              gaps: Array.isArray(rawEval?.gaps)
+                ? rawEval.gaps
+                : Array.isArray(c.gaps)
+                  ? c.gaps
+                  : [],
               criteria_breakdown:
-                c.ai_evaluation.criteria_breakdown &&
-                typeof c.ai_evaluation.criteria_breakdown === 'object'
-                  ? c.ai_evaluation.criteria_breakdown
-                  : undefined,
+                rawEval?.criteria_breakdown &&
+                typeof rawEval.criteria_breakdown === 'object'
+                  ? rawEval.criteria_breakdown
+                  : c.criteria_breakdown && typeof c.criteria_breakdown === 'object'
+                    ? c.criteria_breakdown
+                    : undefined,
             }
           : null;
 
         return {
           ...c,
+          location: c.location || c.residing_city || c.home_state || null,
           questionnaire_data: q,
           ai_evaluation: safeAiEvaluation,
           role: targetRole,
@@ -706,6 +736,7 @@ export default function AdminDashboard() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            candidateId: messageCandidate.id,
             name: messageCandidate.name,
             email: messageCandidate.email,
             phone: messageCandidate.phone || '',
@@ -723,6 +754,7 @@ export default function AdminDashboard() {
           throw new Error(data.error || 'Failed to send email');
         }
         emailSuccess = true;
+        fetchCandidates();
       }
 
       // 2. Dispatch WhatsApp if requested
@@ -852,6 +884,7 @@ export default function AdminDashboard() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          candidateId: candidate.id,
           name: candidate.name,
           email: candidate.email,
           phone: candidate.phone || '',
@@ -958,15 +991,19 @@ export default function AdminDashboard() {
   );
   const [savingSheetRole, setSavingSheetRole] = useState<string | null>(null);
 
-  // Sync input text when active role or cloud settings change (without interrupting active typing)
+  // Sync sheet input text when active role or cloud settings change (without interrupting active typing)
   useEffect(() => {
     if (typeof document !== 'undefined' && document.activeElement?.id === 'role-sheet-url-input') {
       return;
     }
     const url = syncSettings.sheets[activeRoleSheet]?.sheetUrl || '';
     setCurrentSheetUrlInput(url);
-    setUploadRoleOverride(activeRoleSheet);
   }, [activeRoleSheet, syncSettings]);
+
+  // Only default the CSV/Excel upload role selector when the user explicitly switches Google Sheet role tabs
+  useEffect(() => {
+    setUploadRoleOverride(activeRoleSheet);
+  }, [activeRoleSheet]);
 
   const [googleSheetUpdateUrl, setGoogleSheetUpdateUrl] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -1166,13 +1203,17 @@ export default function AdminDashboard() {
         }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to clear Google Sheet link from cloud');
+      }
       if (data?.settings) {
         setSyncSettings(data.settings);
       }
       setAutoSyncNotification(`Sheet link for ${roleToClear} removed. You can now enter a new link.`);
       setTimeout(() => setAutoSyncNotification(null), 4000);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error clearing universal sheet URL:', err);
+      alert(`Could not clear sheet link: ${err?.message || 'Unknown error'}`);
     }
 
     const inputEl = document.getElementById('role-sheet-url-input') as HTMLInputElement | null;
@@ -2777,6 +2818,9 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                   <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[160px] border-r border-[#5f7f7a]/25">
                     Status
                   </th>
+                  <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[170px] border-r border-[#5f7f7a]/25">
+                    Email Status
+                  </th>
                   <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[130px] border-r border-[#5f7f7a]/25">
                     <button type="button" onClick={() => toggleSort('points')} className="inline-flex items-center gap-1.5 hover:text-[#5f7f7a]">
                       Total Points <ArrowUpDown className="h-3.5 w-3.5" />
@@ -2790,7 +2834,7 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
               <tbody className="divide-y divide-border">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-16 text-center text-sm text-muted-foreground">
+                    <td colSpan={10} className="px-6 py-16 text-center text-sm text-muted-foreground">
                       {searchQuery ? `No candidates match "${searchQuery}".` : 'No candidates match the current filters.'}
                     </td>
                   </tr>
@@ -2828,6 +2872,28 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                           {formatDateSubmitted(c.created_at)}
                         </td>
                         <td className="px-5 py-4 border-r border-border/60">{renderStatusBadge(c.status)}</td>
+                        <td className="px-5 py-4 border-r border-border/60">
+                          {c.questionnaire_data?.email_sent ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                <Check className="h-3 w-3" />
+                                Sent
+                                {Number(c.questionnaire_data?.email_sent_count || 1) > 1
+                                  ? ` (${c.questionnaire_data.email_sent_count}x)`
+                                  : ''}
+                              </span>
+                              {c.questionnaire_data?.email_sent_at && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {formatDateSubmitted(c.questionnaire_data.email_sent_at)}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-500">
+                              Not Sent
+                            </span>
+                          )}
+                        </td>
                         <td className="px-5 py-4 border-r border-border/60">
                           {c.ai_score === null ? (
                             <span className="text-muted-foreground">—</span>

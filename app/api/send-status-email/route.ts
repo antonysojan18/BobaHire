@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
-import { sendEmailWithRetry } from '@/lib/mail';
+import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
 
 function formatUtcIcsDate(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
@@ -373,6 +373,7 @@ export async function POST(req: Request) {
         }
 
         await sendEmailWithRetry(candidateMailOptions);
+        await recordEmailSentInDb({ candidateId: body.candidateId, email }, action);
 
         // 2. Automatically sync to HR Google Calendar if an interview was scheduled
         if (action === 'interview' && icsContent) {

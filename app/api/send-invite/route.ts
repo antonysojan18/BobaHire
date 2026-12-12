@@ -7,7 +7,7 @@ import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { getAppBaseUrl } from '@/lib/url';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
-import { sendEmailWithRetry } from '@/lib/mail';
+import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
 
 export async function POST(req: Request) {
   try {
@@ -47,6 +47,7 @@ export async function POST(req: Request) {
     let dbError: any = null;
 
     const payloadWithLocation: any = {
+      id: crypto.randomUUID(),
       name,
       email,
       phone: phone || null,
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
       status: 'invited',
     };
     if (location) {
-      payloadWithLocation.location = location;
+      payloadWithLocation.residing_city = location;
     }
 
     const { data: c1, error: e1 } = await supabase
@@ -63,9 +64,9 @@ export async function POST(req: Request) {
       .select()
       .single();
 
-    if (e1 && e1.code === 'PGRST204') {
-      // If location column doesn't exist in Supabase DB schema, insert without location
-      delete payloadWithLocation.location;
+      if (e1 && e1.code === 'PGRST204') {
+      // If residing_city column doesn't exist in Supabase DB schema, insert without it
+      delete payloadWithLocation.residing_city;
       const { data: c2, error: e2 } = await supabase
         .from('candidates')
         .insert([payloadWithLocation])
@@ -122,6 +123,7 @@ export async function POST(req: Request) {
           subject: `Next Step: Upload your CV for the ${role} position`,
           html: htmlContent,
         });
+        await recordEmailSentInDb({ candidateId: candidateData.id, email }, 'invite');
       } catch (mailErr: any) {
         console.error('Nodemailer Error:', mailErr);
         return NextResponse.json(

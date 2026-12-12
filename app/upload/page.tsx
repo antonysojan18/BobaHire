@@ -146,6 +146,7 @@ function UploadForm() {
           .from('candidates')
           .insert([
             {
+              id: crypto.randomUUID(),
               name: candidateName,
               email: candidateEmail || `${candidateId}@upload.local`,
               role: roleTitle,

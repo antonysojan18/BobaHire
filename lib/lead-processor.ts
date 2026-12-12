@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { getAppBaseUrl } from '@/lib/url';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
-import { sendEmailWithRetry } from '@/lib/mail';
+import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
 
 export interface RawLeadData {
   name: string;
@@ -254,6 +254,7 @@ export async function processCandidateLead(
 
   // Build payload for Supabase database
   const payload: any = {
+    id: crypto.randomUUID(),
     name,
     email,
     phone: phone || null,
@@ -372,6 +373,7 @@ export async function processCandidateLead(
       } else {
         // Fallback inserting core fields
         const fallbackPayload = {
+          id: crypto.randomUUID(),
           name,
           email,
           phone: phone || null,
@@ -477,6 +479,10 @@ export async function processCandidateLead(
         });
         if (!resendError) emailDispatched = true;
       }
+    }
+
+    if (emailDispatched) {
+      await recordEmailSentInDb({ candidateId: candidateData.id, email }, 'invite');
     }
 
     // B. Dispatch WhatsApp resume upload invite if phone number is available

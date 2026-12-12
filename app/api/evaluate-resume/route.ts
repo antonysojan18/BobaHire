@@ -1040,15 +1040,22 @@ export async function POST(req: Request) {
       evaluated_questions: Array.isArray(aiEvaluation.evaluated_questions) ? aiEvaluation.evaluated_questions : [],
     };
 
-    // 5. Update Supabase with points & detailed breakdown
+    // 5. Update Supabase with points & detailed breakdown (matching production schema columns)
     const { error: updateError } = await supabase
       .from('candidates')
       .update({
         resume_url: resumeUrl,
         role: effectiveRole,
         status: 'reviewed',
-        ai_score: sanitizedEvaluation.total_score,
-        ai_evaluation: sanitizedEvaluation,
+        score: sanitizedEvaluation.total_score,
+        summary: sanitizedEvaluation.summary,
+        strengths: sanitizedEvaluation.strengths,
+        gaps: sanitizedEvaluation.gaps,
+        criteria_breakdown: sanitizedEvaluation.criteria_breakdown,
+        questionnaire_data: {
+          ...questionnaire,
+          ai_evaluation: sanitizedEvaluation,
+        },
       })
       .eq('id', candidateId);
 

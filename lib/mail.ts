@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { supabase } from '@/lib/supabase';
 
 let pooledTransporter: nodemailer.Transporter | null = null;
 
@@ -89,4 +90,56 @@ export async function sendEmailWithRetry(
   }
 
   throw new Error('Failed to dispatch email after retry attempts');
+}
+
+/**
+ * Records email dispatch metadata inside the candidate's `questionnaire_data` JSONB column
+ * so the Admin Leaderboard can accurately display sent email status, timestamp, and count.
+ */
+export async function recordEmailSentInDb(
+  identifier: { candidateId?: string | null; email?: string | null },
+  action = 'invite'
+): Promise<void> {
+  try {
+    const id = identifier.candidateId?.trim();
+    const email = identifier.email?.trim().toLowerCase();
+    if (!id && !email) return;
+
+    let query = supabase.from('candidates').select('id, questionnaire_data').limit(1);
+    if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      query = query.eq('id', id);
+    } else if (email) {
+      query = query.eq('email', email);
+    } else {
+      return;
+    }
+
+    const { data, error: selErr } = await query;
+    if (selErr || !data || data.length === 0) return;
+
+    const row = data[0];
+    const existingQ =
+      row.questionnaire_data &&
+      typeof row.questionnaire_data === 'object' &&
+      !Array.isArray(row.questionnaire_data)
+        ? row.questionnaire_data
+        : {};
+
+    const prevCount = Number(existingQ.email_sent_count || (existingQ.email_sent ? 1 : 0));
+
+    await supabase
+      .from('candidates')
+      .update({
+        questionnaire_data: {
+          ...existingQ,
+          email_sent: true,
+          email_sent_at: new Date().toISOString(),
+          email_sent_count: prevCount + 1,
+          last_email_action: action,
+        },
+      })
+      .eq('id', row.id);
+  } catch (err) {
+    console.warn('Could not record email_sent metadata in DB:', err);
+  }
 }

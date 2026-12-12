@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { sendEmailWithRetry } from '@/lib/mail';
+import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
 import { getAppBaseUrl } from '@/lib/url';
 
 // Allow up to 60s for batch email dispatch on Vercel
@@ -94,6 +94,7 @@ export async function POST(req: Request) {
           html: htmlContent,
         });
         sentCount++;
+        await recordEmailSentInDb({ candidateId: c.id, email }, action);
       } catch (err: any) {
         const errMsg = err?.message || 'SMTP delivery failed';
         console.error(`Failed to send email to ${email}:`, errMsg);
