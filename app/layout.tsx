@@ -1,9 +1,19 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+const appBaseUrl = (
+  process.env.NEXT_PUBLIC_APP_URL || "https://careers.bobalive.in"
+).replace(/\/+$/, "");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(appBaseUrl),
   title: "BobaLive Careers",
   description: "Screen leads, dispatch CV upload requests, and monitor automated AI candidate scoring.",
+  openGraph: {
+    title: "BobaLive Careers",
+    description: "Screen leads, dispatch CV upload requests, and monitor automated AI candidate scoring.",
+    url: appBaseUrl,
+  },
 };
 
 export default function RootLayout({

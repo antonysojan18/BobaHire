@@ -22,5 +22,5 @@ export function getAppBaseUrl(req?: Request): string {
   }
 
   // 3. Fallback
-  return envUrl?.replace(/\/+$/, '') || 'http://localhost:3000';
+  return envUrl?.replace(/\/+$/, '') || 'https://careers.bobalive.in';
 }
