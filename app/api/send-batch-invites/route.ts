@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
 import { getAppBaseUrl } from '@/lib/url';
+import { buildUploadUrl, renderCvInviteOrReminderEmail } from '@/lib/email-templates';
 
 // Allow up to 60s for batch email dispatch on Vercel
 export const maxDuration = 60;
@@ -50,41 +51,19 @@ export async function POST(req: Request) {
         await new Promise((resolve) => setTimeout(resolve, 900));
       }
 
-      const uploadUrl = `${baseUrl}/upload?id=${c.id}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}`;
+      const uploadUrl = buildUploadUrl(baseUrl, {
+        id: c.id,
+        name,
+        email,
+        role,
+      });
 
-      const subject = isReminder
-        ? `Reminder: Please upload your CV for ${role} — BobaLive`
-        : `Next Step: Upload your CV for ${role} — BobaLive`;
-
-      const htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-          <div style="text-align: center; margin-bottom: 20px;">
-            <h2 style="color: #a53861; margin: 0; font-size: 24px;">BobaLive Careers</h2>
-            <p style="color: #64748b; margin: 4px 0 0 0; font-size: 14px;">Next Generation Hospitality Hiring</p>
-          </div>
-          <p style="color: #334155; font-size: 16px; line-height: 1.6;">
-            Hello <strong>${name}</strong>,
-          </p>
-          <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-            ${
-              isReminder
-                ? `This is a reminder regarding your application for the <strong>${role}</strong> position at BobaLive.`
-                : `Thank you for your interest in the <strong>${role}</strong> position at BobaLive!`
-            }
-          </p>
-          <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-            Please click the button below to upload your resume (PDF) so our recruitment team can evaluate your profile and schedule your interview:
-          </p>
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${uploadUrl}" style="background-color: #a53861; color: #ffffff; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block; box-shadow: 0 4px 10px rgba(165, 56, 97, 0.25);">
-              Upload Your Resume
-            </a>
-          </div>
-          <p style="color: #94a3b8; font-size: 12px; text-align: center; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
-            If you did not apply for this position or have already submitted your CV, you can safely ignore this email.
-          </p>
-        </div>
-      `;
+      const { subject, html: htmlContent } = renderCvInviteOrReminderEmail({
+        name,
+        role,
+        uploadUrl,
+        isReminder,
+      });
 
       try {
         await sendEmailWithRetry({

@@ -8,6 +8,7 @@ import { Resend } from 'resend';
 import { getAppBaseUrl } from '@/lib/url';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
+import { buildUploadUrl, renderCvInviteOrReminderEmail } from '@/lib/email-templates';
 
 export async function POST(req: Request) {
   try {
@@ -89,27 +90,19 @@ export async function POST(req: Request) {
 
     // 2. Build personalized URL using dynamic base URL
     const baseUrl = getAppBaseUrl(req);
-    const uploadUrl = `${baseUrl}/upload?id=${candidateData.id}&name=${encodeURIComponent(
-      name
-    )}&role=${encodeURIComponent(role)}`;
+    const uploadUrl = buildUploadUrl(baseUrl, {
+      id: candidateData.id,
+      name,
+      email,
+      role,
+    });
 
-    const htmlContent = `
-      <div style="font-family: Arial, sans-serif; max-width: 500px; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-        <h2 style="color: #1e293b;">Hello ${name},</h2>
-        <p style="color: #475569; line-height: 1.5;">
-          Thank you for your interest in the <strong>${role}</strong> role! You have passed our initial preliminary screening.
-        </p>
-        <p style="color: #475569; line-height: 1.5;">
-          Please click the button below to upload your resume (PDF) so our team can evaluate your qualifications:
-        </p>
-        <div style="margin: 25px 0;">
-          <a href="${uploadUrl}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">
-            Upload Your Resume
-          </a>
-        </div>
-        <p style="color: #94a3b8; font-size: 12px;">If you did not apply for this position, you can safely ignore this email.</p>
-      </div>
-    `;
+    const { subject: inviteSubject, html: htmlContent } = renderCvInviteOrReminderEmail({
+      name,
+      role,
+      uploadUrl,
+      isReminder: false,
+    });
 
     // 3. Dispatch email (Nodemailer Gmail with Resend fallback)
     const gmailUser = process.env.GMAIL_USER || 'resume.ai2026@gmail.com';
@@ -120,7 +113,7 @@ export async function POST(req: Request) {
         await sendEmailWithRetry({
           from: `"Recruitment Team" <${gmailUser}>`,
           to: email,
-          subject: `Next Step: Upload your CV for the ${role} position`,
+          subject: inviteSubject,
           html: htmlContent,
         });
         await recordEmailSentInDb({ candidateId: candidateData.id, email }, 'invite');
@@ -145,7 +138,7 @@ export async function POST(req: Request) {
       const { error: resendError } = await resend.emails.send({
         from: 'onboarding@resend.dev',
         to: email,
-        subject: `Next Step: Upload your CV for the ${role} position`,
+        subject: inviteSubject,
         html: htmlContent,
       });
 

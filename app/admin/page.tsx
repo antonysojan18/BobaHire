@@ -655,18 +655,16 @@ export default function AdminDashboard() {
 
   const openMessageModal = (candidate: Candidate) => {
     setMessageCandidate(candidate);
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const uploadUrl = `${baseUrl}/upload?id=${candidate.id}&name=${encodeURIComponent(candidate.name)}&role=${encodeURIComponent(candidate.role)}`;
 
     if (!candidate.resume_url) {
       setCustomSubject(`Reminder: Please upload your CV for ${candidate.role} — BobaLive`);
       setCustomMessage(
-        `Hello ${candidate.name},\n\nThis is a reminder regarding your application for the ${candidate.role} position at BobaLive.\n\nWe noticed that you haven't uploaded your CV / Resume yet. Please click the "Upload Your Resume" button below to submit your resume (PDF) so our team can evaluate your profile and proceed with your application.\n\nIf you have already uploaded your resume or have any questions, you can safely ignore or reply directly to this email.\n\nBest regards,\nBobaLive Recruitment Team`
+        `Hello ${candidate.name},\n\nThis is a reminder regarding your application for the ${candidate.role} position at BobaLive.\n\nWe noticed that you haven't uploaded your CV / Resume yet. Please click the "Upload Your Resume" button below to submit your resume (PDF) so our team can evaluate your profile and proceed with your application.\n\nIf you have already uploaded your resume or have any questions, you can safely ignore or reply directly to this email.`
       );
     } else {
       setCustomSubject(`Update regarding your application for ${candidate.role} at BobaLive`);
       setCustomMessage(
-        `Hello ${candidate.name},\n\nWe are currently reviewing candidate applications for the ${candidate.role} position and wanted to thank you for your interest in BobaLive.\n\nOur team will be in touch with further updates soon.\n\nBest regards,\nBobaLive HR Team`
+        `Hello ${candidate.name},\n\nWe are currently reviewing candidate applications for the ${candidate.role} position and wanted to thank you for your interest in BobaLive.\n\nOur team will be in touch with further updates soon.`
       );
     }
   };
@@ -722,8 +720,13 @@ export default function AdminDashboard() {
     if (!messageCandidate || !customMessage.trim()) return;
 
     setSendingCustomMessage(true);
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const uploadUrl = `${baseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&role=${encodeURIComponent(messageCandidate.role)}`;
+    const publicBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://careers.bobalive.in').replace(/\/+$/, '');
+    const uploadUrl = `${publicBaseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&email=${encodeURIComponent(messageCandidate.email)}&role=${encodeURIComponent(messageCandidate.role)}`;
+    const shouldIncludeUploadLink =
+      !messageCandidate.resume_url ||
+      customSubject.toLowerCase().includes('reminder') ||
+      customSubject.toLowerCase().includes('upload') ||
+      customMessage.toLowerCase().includes('upload your resume');
 
     try {
       let emailSuccess = false;
@@ -745,7 +748,7 @@ export default function AdminDashboard() {
             action: 'custom',
             customSubject: customSubject.trim() || `Update regarding your application for ${messageCandidate.role} at BobaLive`,
             customMessage: customMessage.trim(),
-            uploadUrl: !messageCandidate.resume_url ? uploadUrl : undefined,
+            uploadUrl: shouldIncludeUploadLink ? uploadUrl : undefined,
           }),
         });
 
@@ -3416,8 +3419,8 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                   <button
                     type="button"
                     onClick={() => {
-                      const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-                      const uploadUrl = `${baseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&role=${encodeURIComponent(messageCandidate.role)}`;
+                      const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://careers.bobalive.in').replace(/\/+$/, '');
+                      const uploadUrl = `${baseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&email=${encodeURIComponent(messageCandidate.email)}&role=${encodeURIComponent(messageCandidate.role)}`;
                       setCustomMessage((prev) => `${prev.trim()}\n\nUpload CV Link:\n${uploadUrl}\n\n`);
                     }}
                     className="text-[11px] font-semibold text-amber-700 hover:text-amber-800 hover:underline inline-flex items-center gap-1 cursor-pointer"
@@ -3431,7 +3434,7 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                     onClick={() => {
                       setCustomSubject(`Reminder: Please upload your CV for ${messageCandidate.role} — BobaLive`);
                       setCustomMessage(
-                        `Hello ${messageCandidate.name},\n\nThis is a reminder regarding your application for the ${messageCandidate.role} position at BobaLive.\n\nWe noticed that you haven't uploaded your CV / Resume yet. Please click the "Upload Your Resume" button below to submit your resume (PDF) so our team can evaluate your profile and proceed with your application.\n\nIf you have already uploaded your resume or have any questions, you can safely ignore or reply directly to this email.\n\nBest regards,\nBobaLive Recruitment Team`
+                        `Hello ${messageCandidate.name},\n\nThis is a reminder regarding your application for the ${messageCandidate.role} position at BobaLive.\n\nWe noticed that you haven't uploaded your CV / Resume yet. Please click the "Upload Your Resume" button below to submit your resume (PDF) so our team can evaluate your profile and proceed with your application.\n\nIf you have already uploaded your resume or have any questions, you can safely ignore or reply directly to this email.`
                       );
                     }}
                     className="px-2.5 py-1 text-xs font-bold rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 cursor-pointer transition-colors shadow-xs"
@@ -3574,8 +3577,8 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                   <button
                     type="button"
                     onClick={() => {
-                      const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-                      const uploadUrl = `${baseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&role=${encodeURIComponent(messageCandidate.role)}`;
+                      const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://careers.bobalive.in').replace(/\/+$/, '');
+                      const uploadUrl = `${baseUrl}/upload?id=${messageCandidate.id}&name=${encodeURIComponent(messageCandidate.name)}&email=${encodeURIComponent(messageCandidate.email)}&role=${encodeURIComponent(messageCandidate.role)}`;
                       const waText = `${customMessage.trim()}${!messageCandidate.resume_url ? `\n\n👉 Upload Resume (PDF):\n${uploadUrl}` : ''}`;
                       const cleanPhone = (messageCandidate.phone || '').replace(/\D/g, '');
                       const normalizedPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;

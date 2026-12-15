@@ -3,6 +3,15 @@ import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
+import { getAppBaseUrl } from '@/lib/url';
+import {
+  buildUploadUrl,
+  renderCvInviteOrReminderEmail,
+  renderCustomMessageEmail,
+  renderShortlistEmail,
+  renderRejectEmail,
+  renderInterviewEmail,
+} from '@/lib/email-templates';
 
 function formatUtcIcsDate(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
@@ -105,42 +114,27 @@ export async function POST(req: Request) {
     let htmlContent = '';
     let icsContent = '';
 
-    if (action === 'reminder' || action === 'invite') {
-      const uploadUrl = String(body.uploadUrl || '').trim();
-      const isReminder = action === 'reminder';
-      subject = isReminder
-        ? `Reminder: Please upload your CV for ${role} — BobaLive`
-        : `Next Step: Upload your CV for ${role} — BobaLive`;
+    const baseUrl = getAppBaseUrl(req);
+    const fallbackUploadUrl = buildUploadUrl(baseUrl, {
+      id: body.candidateId ? String(body.candidateId).trim() : null,
+      name,
+      email,
+      role,
+    });
 
-      htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-          <div style="text-align: center; margin-bottom: 20px;">
-            <h2 style="color: #a53861; margin: 0; font-size: 24px;">BobaLive Careers</h2>
-            <p style="color: #64748b; margin: 4px 0 0 0; font-size: 14px;">Next Generation Hospitality Hiring</p>
-          </div>
-          <p style="color: #334155; font-size: 16px; line-height: 1.6;">
-            Hello <strong>${name}</strong>,
-          </p>
-          <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-            ${
-              isReminder
-                ? `This is a reminder regarding your application for the <strong>${role}</strong> position at BobaLive.`
-                : `Thank you for your interest in the <strong>${role}</strong> position at BobaLive!`
-            }
-          </p>
-          <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-            Please click the button below to upload your resume (PDF) so our recruitment team can evaluate your profile and schedule your interview:
-          </p>
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${uploadUrl}" style="background-color: #a53861; color: #ffffff; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block; box-shadow: 0 4px 10px rgba(165, 56, 97, 0.25);">
-              Upload Your Resume
-            </a>
-          </div>
-          <p style="color: #94a3b8; font-size: 12px; text-align: center; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
-            If you did not apply for this position or have already submitted your CV, you can safely ignore this email.
-          </p>
-        </div>
-      `;
+    if (action === 'reminder' || action === 'invite') {
+      const providedUrl = String(body.uploadUrl || '').trim();
+      const uploadUrl =
+        providedUrl && !providedUrl.includes('localhost') ? providedUrl : fallbackUploadUrl;
+      const isReminder = action === 'reminder';
+      const rendered = renderCvInviteOrReminderEmail({
+        name,
+        role,
+        uploadUrl,
+        isReminder,
+      });
+      subject = rendered.subject;
+      htmlContent = rendered.html;
     } else if (action === 'custom' || action === 'message') {
       if (!customMessage) {
         return NextResponse.json(
@@ -162,7 +156,17 @@ export async function POST(req: Request) {
       const urlRegex = /(https?:\/\/[^\s]+)/g;
       const uploadUrlMatch = customMessage.match(/https?:\/\/[^\s]+(?:\/upload\?[^\s]+)/i);
       const detectedUploadUrl = uploadUrlMatch ? uploadUrlMatch[0].replace(/[)\].,;]+$/, '') : null;
-      const uploadUrl = String(body.uploadUrl || '').trim() || detectedUploadUrl;
+      const providedUrl = String(body.uploadUrl || '').trim();
+      const looksLikeUploadReminder =
+        subject.toLowerCase().includes('reminder') ||
+        subject.toLowerCase().includes('upload') ||
+        customMessage.toLowerCase().includes('upload your resume') ||
+        customMessage.toLowerCase().includes('upload your cv');
+
+      const uploadUrl =
+        (providedUrl && !providedUrl.includes('localhost') ? providedUrl : null) ||
+        detectedUploadUrl ||
+        (looksLikeUploadReminder ? fallbackUploadUrl : null);
 
       // Filter out lines that are purely raw upload link headers/URLs if we're rendering the button
       const formattedParagraphs = customMessage
@@ -184,62 +188,20 @@ export async function POST(req: Request) {
             (url) =>
               `<a href="${url}" target="_blank" style="color: #a53861; text-decoration: underline; font-weight: bold; word-break: break-all;">${url}</a>`
           );
-          return `<p style="color: #334155; line-height: 1.6; font-size: 15px; margin: 0 0 14px 0;">${linked}</p>`;
+          return `<p style="color: #334155; line-height: 1.65; font-size: 15px; margin: 0 0 14px 0;">${linked}</p>`;
         })
         .join('');
 
-      let ctaButtonHtml = '';
-      if (uploadUrl) {
-        ctaButtonHtml = `
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${uploadUrl}" target="_blank" style="display: inline-block; background-color: #a53861; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 8px; font-weight: bold; font-size: 16px; box-shadow: 0 4px 10px rgba(165, 56, 97, 0.25);">
-              Upload Your Resume
-            </a>
-          </div>
-        `;
-      }
-
-      htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-          <div style="text-align: center; margin-bottom: 20px;">
-            <h2 style="color: #a53861; margin: 0; font-size: 24px;">BobaLive Careers</h2>
-            <p style="color: #64748b; margin: 4px 0 0 0; font-size: 14px;">Next Generation Hospitality Hiring</p>
-          </div>
-          
-          <div style="margin: 16px 0;">
-            ${formattedParagraphs}
-          </div>
-
-          ${ctaButtonHtml}
-
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-          <p style="color: #94a3b8; font-size: 12px; margin: 0; text-align: center;">
-            Best regards,<br/>
-            <strong style="color: #475569;">BobaLive Recruitment Team</strong>
-          </p>
-        </div>
-      `;
+      htmlContent = renderCustomMessageEmail({
+        role,
+        formattedParagraphs,
+        uploadUrl,
+      });
     } else if (action === 'shortlist') {
-      subject = `Great news regarding your application for ${role} at BobaLive`;
-      htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-          <h2 style="color: #1e293b; margin-top: 0;">Hello ${name},</h2>
-          <p style="color: #475569; line-height: 1.6; font-size: 15px;">
-            Great news! Our hiring team has reviewed your background and qualifications, and we are pleased to inform you that you have been <strong>shortlisted</strong> for the <strong>${role}</strong> position at BobaLive.
-          </p>
-          <p style="color: #475569; line-height: 1.6; font-size: 15px;">
-            Our recruitment team is finalizing interview schedules and will reach out shortly with your interview invitation and calendar invite.
-          </p>
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-          <p style="color: #94a3b8; font-size: 12px; margin: 0;">
-            Best regards,<br/>
-            <strong style="color: #475569;">BobaLive Recruitment Team</strong>
-          </p>
-        </div>
-      `;
+      const rendered = renderShortlistEmail({ name, role });
+      subject = rendered.subject;
+      htmlContent = rendered.html;
     } else if (action === 'interview') {
-      subject = `Interview Invitation: ${role} Position — BobaLive`;
-
       const startDate = interviewDateTime ? new Date(interviewDateTime) : new Date();
       const endDate = new Date(startDate.getTime() + 45 * 60 * 1000); // 45-minute interview duration
 
@@ -278,71 +240,19 @@ export async function POST(req: Request) {
         `Job Interview for ${role} at BobaLive.\nCandidate: ${name}\nEmail: ${email}\nScheduled: ${formattedDate}`
       )}&location=${encodeURIComponent(location || 'BobaLive Outlet')}`;
 
-      htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-          <div style="border-bottom: 2px solid #5f7f7a; padding-bottom: 12px; margin-bottom: 18px;">
-            <h2 style="color: #1e293b; margin: 0; font-size: 20px;">Interview Invitation — BobaLive</h2>
-            <p style="color: #5f7f7a; font-size: 13px; font-weight: bold; margin: 4px 0 0 0;">Position: ${role}</p>
-          </div>
-          
-          <p style="color: #334155; font-size: 15px; line-height: 1.6;">
-            Hello <strong>${name}</strong>,
-          </p>
-          <p style="color: #475569; line-height: 1.6; font-size: 14px;">
-            We are excited to invite you for an interview for the <strong>${role}</strong> position with BobaLive!
-          </p>
-
-          <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; padding: 18px; border-radius: 10px; margin: 20px 0;">
-            <p style="margin: 0 0 6px 0; color: #475569; font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px;">
-              📅 Scheduled Interview Date & Time
-            </p>
-            <p style="margin: 0; color: #0f172a; font-size: 17px; font-weight: 800;">
-              ${formattedDate}
-            </p>
-            ${location ? `<p style="margin: 8px 0 0 0; color: #64748b; font-size: 13px;">📍 Location: <strong>${location}</strong></p>` : ''}
-          </div>
-
-          <div style="text-align: center; margin: 24px 0;">
-            <a href="${gcalUrl}" target="_blank" style="display: inline-block; background-color: #0284c7; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: bold; font-size: 14px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-              📅 Add to Google Calendar
-            </a>
-          </div>
-
-          <p style="color: #64748b; line-height: 1.5; font-size: 13px;">
-            A calendar invitation file (<code>.ics</code>) has also been attached to this email. It will automatically add this event and reminder to your Google / Apple Calendar.
-          </p>
-          <p style="color: #64748b; line-height: 1.5; font-size: 13px;">
-            If you have any questions or need to request a reschedule, please reply directly to this email.
-          </p>
-
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
-          <p style="color: #94a3b8; font-size: 12px; margin: 0;">
-            Best regards,<br/>
-            <strong style="color: #475569;">BobaLive Recruitment Team</strong>
-          </p>
-        </div>
-      `;
+      const rendered = renderInterviewEmail({
+        name,
+        role,
+        formattedDate,
+        location,
+        gcalUrl,
+      });
+      subject = rendered.subject;
+      htmlContent = rendered.html;
     } else if (action === 'reject') {
-      subject = `Update regarding your application for ${role} at BobaLive`;
-      htmlContent = `
-        <div style="font-family: Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-          <h2 style="color: #1e293b; margin-top: 0;">Hello ${name},</h2>
-          <p style="color: #475569; line-height: 1.6; font-size: 15px;">
-            Thank you for taking the time to apply and share your background with us for the <strong>${role}</strong> position at BobaLive.
-          </p>
-          <p style="color: #475569; line-height: 1.6; font-size: 15px;">
-            After careful review of all applications against our current store requirements, we have decided to proceed with other candidates at this time.
-          </p>
-          <p style="color: #475569; line-height: 1.6; font-size: 14px;">
-            We appreciate your interest in BobaLive and will keep your profile in our talent pool for future openings that match your skills.
-          </p>
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-          <p style="color: #94a3b8; font-size: 12px; margin: 0;">
-            Best regards,<br/>
-            <strong style="color: #475569;">BobaLive Recruitment Team</strong>
-          </p>
-        </div>
-      `;
+      const rendered = renderRejectEmail({ name, role });
+      subject = rendered.subject;
+      htmlContent = rendered.html;
     } else {
       return NextResponse.json({ error: 'Invalid action type' }, { status: 400 });
     }
