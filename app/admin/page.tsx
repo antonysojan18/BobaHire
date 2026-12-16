@@ -129,6 +129,7 @@ export default function AdminDashboard() {
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [locationFilter, setLocationFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
 
   // Monthly Analytics Filter State
   const [analyticsMonth, setAnalyticsMonth] = useState<string>('all');
@@ -548,10 +549,16 @@ export default function AdminDashboard() {
             }
           : null;
 
+        const rawSource = String((c as any).source || q.source || '').trim().toLowerCase();
+        const normalizedSource =
+          rawSource === 'website' || rawSource === 'web'
+            ? 'website'
+            : 'meta';
+
         return {
           ...c,
           location: c.location || c.residing_city || c.home_state || null,
-          source: c.source || q.source || 'meta',
+          source: normalizedSource,
           questionnaire_data: q,
           ai_evaluation: safeAiEvaluation,
           role: targetRole,
@@ -1885,7 +1892,17 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
       const matchLocation =
         locationFilter === 'all' || (c.location || 'Remote / Unspecified') === locationFilter;
 
-      return matchSearch && matchStatus && matchRole && matchLocation;
+      const isWebSource =
+        c.source === 'website' ||
+        c.source === 'web' ||
+        c.questionnaire_data?.source === 'website' ||
+        c.questionnaire_data?.source === 'web';
+      const matchSource =
+        sourceFilter === 'all' ||
+        (sourceFilter === 'website' && isWebSource) ||
+        (sourceFilter === 'meta' && !isWebSource);
+
+      return matchSearch && matchStatus && matchRole && matchLocation && matchSource;
     });
 
     const isSelected = (c: Candidate) => c.status === 'selected' || c.status === 'Selected';
@@ -1929,7 +1946,7 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
       candidate: c,
       rank: isSelected(c) || isPending(c) ? null : (rankMap.get(c.id) ?? null),
     }));
-  }, [candidates, searchQuery, statusFilter, roleFilter, locationFilter, sort]);
+  }, [candidates, searchQuery, statusFilter, roleFilter, locationFilter, sourceFilter, sort]);
 
   const toggleSort = (key: SortKey) => {
     setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'desc' }));
@@ -2716,6 +2733,16 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                   <option key={loc} value={loc}>{loc}</option>
                 ))}
               </select>
+
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="w-[150px] rounded-md border border-input bg-card px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="all">All Sources</option>
+                <option value="meta">Meta Ads</option>
+                <option value="website">WEB</option>
+              </select>
             </div>
           </div>
         </section>
@@ -2870,14 +2897,13 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                         <td className={`md:sticky md:left-[128px] md:z-10 px-5 py-4 w-[240px] min-w-[240px] max-w-[240px] border-r border-border/60 transition-colors ${stickyCellBg}`}>
                           <div className="flex items-center gap-1.5">
                             <p className="font-semibold text-foreground truncate">{c.name}</p>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
-                                c.source === 'website'
-                                  ? 'border-sky-200 bg-sky-50 text-sky-700'
-                                  : 'border-slate-200 bg-slate-50 text-slate-600'
-                              }`}
-                            >
-                              {c.source === 'website' ? 'Website' : 'Meta Ads'}
+                            <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border border-slate-200 bg-slate-50 text-slate-600">
+                              {c.source === 'website' ||
+                              c.source === 'web' ||
+                              c.questionnaire_data?.source === 'website' ||
+                              c.questionnaire_data?.source === 'web'
+                                ? 'WEB'
+                                : 'Meta Ads'}
                             </span>
                           </div>
                           <p className="text-xs text-muted-foreground truncate">{c.email}</p>
