@@ -500,14 +500,18 @@ export default function AdminDashboard() {
         }
 
         const rawEval = c.ai_evaluation || q.ai_evaluation || null;
+        // Only treat score as evaluated when a resume has actually been uploaded (or full evaluation exists)
+        const hasUploadedResume = !!c.resume_url;
         const resolvedScore =
-          typeof c.ai_score === 'number'
-            ? c.ai_score
-            : typeof c.score === 'number'
-              ? c.score
-              : typeof rawEval?.total_score === 'number'
-                ? rawEval.total_score
-                : null;
+          !hasUploadedResume && !rawEval
+            ? null
+            : typeof c.ai_score === 'number'
+              ? c.ai_score
+              : typeof c.score === 'number'
+                ? c.score
+                : typeof rawEval?.total_score === 'number'
+                  ? rawEval.total_score
+                  : null;
 
         const resolvedFeedbackStatus =
           c.meta_feedback_status ||
@@ -1836,14 +1840,15 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
     const totalInvited = filtered.length;
     const evaluated = filtered.filter(
       (c) =>
-        c.status === 'reviewed' ||
-        c.status === 'shortlisted' ||
-        c.status === 'interview' ||
-        c.status === 'rejected' ||
-        c.ai_score !== null
+        !!c.resume_url &&
+        (c.status === 'reviewed' ||
+          c.status === 'shortlisted' ||
+          c.status === 'interview' ||
+          c.status === 'rejected' ||
+          c.ai_score !== null)
     ).length;
     const pending = filtered.filter(
-      (c) => (c.status === 'invited' || c.status === 'Pending Resume') && c.ai_score === null
+      (c) => !c.resume_url || ((c.status === 'invited' || c.status === 'Pending Resume') && c.ai_score === null)
     ).length;
 
     return { totalInvited, evaluated, pending };
@@ -1906,7 +1911,8 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
     });
 
     const isSelected = (c: Candidate) => c.status === 'selected' || c.status === 'Selected';
-    const isPending = (c: Candidate) => c.status === 'invited' || c.status === 'Pending Resume' || c.ai_score === null;
+    const isPending = (c: Candidate) =>
+      !c.resume_url || c.status === 'invited' || c.status === 'Pending Resume' || c.ai_score === null;
 
     const unselected = filtered.filter((c) => !isSelected(c));
     const selected = filtered.filter((c) => isSelected(c));
@@ -2850,13 +2856,13 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                   <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[160px] border-r border-[#5f7f7a]/25">
                     Status
                   </th>
-                  <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[170px] border-r border-[#5f7f7a]/25">
-                    Email Status
-                  </th>
                   <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[130px] border-r border-[#5f7f7a]/25">
                     <button type="button" onClick={() => toggleSort('points')} className="inline-flex items-center gap-1.5 hover:text-[#5f7f7a]">
                       Total Points <ArrowUpDown className="h-3.5 w-3.5" />
                     </button>
+                  </th>
+                  <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[170px] border-r border-[#5f7f7a]/25">
+                    Email Status
                   </th>
                   <th className="px-5 py-3.5 text-xs font-bold uppercase tracking-wide text-[#3d5a55] min-w-[760px] text-right">
                     Automated Actions
@@ -2915,6 +2921,16 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                         </td>
                         <td className="px-5 py-4 border-r border-border/60">{renderStatusBadge(c.status)}</td>
                         <td className="px-5 py-4 border-r border-border/60">
+                          {c.ai_score === null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <span className="font-display text-lg font-bold text-foreground">
+                              {c.ai_score}
+                              <span className="text-xs font-medium text-muted-foreground">/100</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 border-r border-border/60">
                           {c.questionnaire_data?.email_sent ? (
                             <div className="space-y-0.5">
                               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
@@ -2933,16 +2949,6 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                           ) : (
                             <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-500">
                               Not Sent
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-5 py-4 border-r border-border/60">
-                          {c.ai_score === null ? (
-                            <span className="text-muted-foreground">—</span>
-                          ) : (
-                            <span className="font-display text-lg font-bold text-foreground">
-                              {c.ai_score}
-                              <span className="text-xs font-medium text-muted-foreground">/100</span>
                             </span>
                           )}
                         </td>

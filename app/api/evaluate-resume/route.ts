@@ -947,17 +947,21 @@ export async function POST(req: Request) {
 
     // 2. Extract raw text from the PDF safely
     let extractedText = '';
+    let isScannedPdf = false;
     try {
       const buffer = Buffer.from(arrayBuffer);
       const pdfData = await pdfParse(buffer);
       extractedText = (pdfData.text || '').trim();
     } catch (parseErr: any) {
       console.warn('PDF parsing warning:', parseErr);
-      extractedText = 'Scanned or image-based PDF document without extractable text.';
     }
 
-    if (!extractedText) {
-      extractedText = 'No text content could be extracted from this PDF file.';
+    if (extractedText.length < 120) {
+      isScannedPdf = true;
+      if (!extractedText) {
+        extractedText =
+          'This PDF appears to be a scanned or image-based document. Inspect the attached PDF pages directly to read all candidate details, work history, skills, and education.';
+      }
     }
 
     // 3. Generate dynamic role-aware system prompt
@@ -966,14 +970,70 @@ export async function POST(req: Request) {
     // 4. Run the evaluation through AI safely with retry handling
     let aiEvaluation: any;
     try {
-      const completion = await callOpenAIWithRetry({
-        model: aiModel,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.2,
-      });
+      let rawContent = '{}';
 
-      const rawContent = completion.choices[0]?.message?.content || '{}';
+      if (isGemini && isScannedPdf && apiKey) {
+        // Use Gemini native multimodal generateContent so scanned/image PDFs are read visually
+        const base64Pdf = Buffer.from(arrayBuffer).toString('base64');
+        let lastErr: any;
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          try {
+            const gemRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [
+                    {
+                      parts: [
+                        {
+                          inlineData: {
+                            mimeType: 'application/pdf',
+                            data: base64Pdf,
+                          },
+                        },
+                        { text: prompt },
+                      ],
+                    },
+                  ],
+                  generationConfig: {
+                    temperature: 0.2,
+                    responseMimeType: 'application/json',
+                  },
+                }),
+              }
+            );
+            const gemData = await gemRes.json().catch(() => ({}));
+            if (!gemRes.ok) {
+              const errObj: any = new Error(gemData?.error?.message || `Gemini API HTTP ${gemRes.status}`);
+              errObj.status = gemRes.status;
+              throw errObj;
+            }
+            rawContent = gemData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            lastErr = null;
+            break;
+          } catch (gErr: any) {
+            lastErr = gErr;
+            const status = gErr?.status || 0;
+            if ((status === 503 || status === 500 || status === 429) && attempt < 4) {
+              await new Promise((r) => setTimeout(r, attempt * 1500));
+              continue;
+            }
+            throw gErr;
+          }
+        }
+        if (lastErr) throw lastErr;
+      } else {
+        const completion = await callOpenAIWithRetry({
+          model: aiModel,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.2,
+        });
+        rawContent = completion.choices[0]?.message?.content || '{}';
+      }
+
       let jsonStr = rawContent.trim();
       if (jsonStr.includes('```')) {
         jsonStr = jsonStr.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();

@@ -103,7 +103,7 @@ export async function POST(req: Request) {
           role,
           residing_city: location || null,
           status: 'invited',
-          score: 0,
+          score: null,
           pre_screen_passed: true,
           questionnaire_data: {
             source: 'website',
