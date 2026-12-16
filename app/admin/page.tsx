@@ -53,6 +53,7 @@ interface Candidate {
   questionnaire_data?: Record<string, any> | null;
   pre_screen_passed?: boolean | null;
   meta_feedback_status?: string | null;
+  source?: string | null;
   status: string;
   resume_url: string | null;
   score?: number | null;
@@ -550,6 +551,7 @@ export default function AdminDashboard() {
         return {
           ...c,
           location: c.location || c.residing_city || c.home_state || null,
+          source: c.source || q.source || 'meta',
           questionnaire_data: q,
           ai_evaluation: safeAiEvaluation,
           role: targetRole,
@@ -2866,7 +2868,18 @@ Pooja Varma,pooja.varma.meta@example.com,+919876543213,HR Executive,Kochi,Kerala
                           {rank !== null ? `#${rank}` : '—'}
                         </td>
                         <td className={`md:sticky md:left-[128px] md:z-10 px-5 py-4 w-[240px] min-w-[240px] max-w-[240px] border-r border-border/60 transition-colors ${stickyCellBg}`}>
-                          <p className="font-semibold text-foreground truncate">{c.name}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-semibold text-foreground truncate">{c.name}</p>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
+                                c.source === 'website'
+                                  ? 'border-sky-200 bg-sky-50 text-sky-700'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600'
+                              }`}
+                            >
+                              {c.source === 'website' ? 'Website' : 'Meta Ads'}
+                            </span>
+                          </div>
                           <p className="text-xs text-muted-foreground truncate">{c.email}</p>
                         </td>
                         <td className="px-5 py-4 border-r border-border/60">{c.role}</td>
