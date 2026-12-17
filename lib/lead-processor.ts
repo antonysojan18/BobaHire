@@ -413,6 +413,37 @@ export async function processCandidateLead(
     );
   }
 
+  // Race-condition safeguard: if two concurrent syncs inserted the same email milliseconds apart,
+  // keep only the oldest canonical record and remove the duplicate immediately.
+  if (!isExisting) {
+    try {
+      const { data: allForEmail } = await supabase
+        .from('candidates')
+        .select('*')
+        .eq('email', email)
+        .order('created_at', { ascending: true });
+
+      if (allForEmail && allForEmail.length > 1) {
+        const canonical = allForEmail[0];
+        const duplicateIds = allForEmail
+          .slice(1)
+          .map((r: any) => r.id)
+          .filter((id: string) => id && id !== canonical.id);
+
+        if (duplicateIds.length > 0) {
+          await supabase.from('candidates').delete().in('id', duplicateIds);
+        }
+
+        if (canonical.id !== candidateData.id) {
+          candidateData = canonical;
+          isExisting = true;
+        }
+      }
+    } catch (dedupErr) {
+      console.warn('Post-insert deduplication check warning:', dedupErr);
+    }
+  }
+
   const baseUrl = getAppBaseUrl(req);
   const uploadUrl = buildUploadUrl(baseUrl, {
     id: candidateData.id,
@@ -425,8 +456,12 @@ export async function processCandidateLead(
   let whatsappDispatched = false;
   let whatsappResult: any = null;
 
-  // Only dispatch invite if shouldSendInvites is enabled AND candidate is either newly created or doesn't have a resume yet
-  const needsInvite = !candidateData.resume_url;
+  // Send invite ONLY once when a brand-new candidate is created and has not already been emailed or uploaded a CV
+  const alreadyInvited =
+    isExisting ||
+    !!candidateData.questionnaire_data?.email_sent ||
+    !!candidateData.resume_url;
+  const needsInvite = !alreadyInvited;
 
   if (shouldSendInvites && needsInvite) {
     // A. Dispatch CV upload invite email

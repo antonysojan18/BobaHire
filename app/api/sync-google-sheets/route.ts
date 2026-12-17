@@ -4,6 +4,10 @@ import { supabase } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+export const maxDuration = 60;
+
+// In-memory concurrency mutex per role to eliminate same-instance TOCTOU races
+const inFlightSyncRoles = new Set<string>();
 import {
   extractGoogleSheetExportUrl,
   normalizeMetaRow,
@@ -130,12 +134,28 @@ async function fetchGoogleSheetRows(sheetUrl: string): Promise<Record<string, an
 
 export async function POST(req: Request) {
   let activeRoleLock: string | null = null;
+  let acquiredLocalMutexKey: string | null = null;
   try {
     const body = await req.json().catch(() => ({}));
     const action = body.action || 'sync'; // 'preview' | 'sync'
     const sendInvites = body.sendInvites !== false; // default true
     const sheetUrl = body.sheetUrl ? String(body.sheetUrl).trim() : '';
     const roleOverride = body.role ? String(body.role).trim() : '';
+    const mutexKey = roleOverride || '__default__';
+
+    if (action === 'sync') {
+      if (inFlightSyncRoles.has(mutexKey)) {
+        return NextResponse.json({
+          success: true,
+          locked: true,
+          newCount: 0,
+          existingCount: 0,
+          message: `Sync for "${roleOverride || 'sheet'}" is already in progress.`,
+        });
+      }
+      inFlightSyncRoles.add(mutexKey);
+      acquiredLocalMutexKey = mutexKey;
+    }
 
     // Check Universal Settings for Global Pause or Concurrency Lock
     const settings = await getUniversalSyncSettings();
@@ -167,7 +187,7 @@ export async function POST(req: Request) {
     if (action === 'sync' && roleOverride) {
       activeRoleLock = roleOverride;
       await updateUniversalSyncSettings({
-        activeSyncLock: { role: roleOverride, lockedUntil: now + 35000 },
+        activeSyncLock: { role: roleOverride, lockedUntil: now + 60000 },
       });
     }
 
@@ -199,10 +219,18 @@ export async function POST(req: Request) {
       });
     }
 
-    // 3. Normalize rows into lead objects
-    const normalizedLeads = rawRows
-      .map((row) => normalizeMetaRow(row))
-      .filter((lead) => !!lead.email && lead.email.includes('@'));
+    // 3. Normalize rows into lead objects and deduplicate by email within the sheet
+    const dedupedByEmail = new Map<string, ReturnType<typeof normalizeMetaRow>>();
+    for (const row of rawRows) {
+      const lead = normalizeMetaRow(row);
+      if (lead.email && lead.email.includes('@')) {
+        const key = lead.email.toLowerCase();
+        if (!dedupedByEmail.has(key)) {
+          dedupedByEmail.set(key, lead);
+        }
+      }
+    }
+    const normalizedLeads = Array.from(dedupedByEmail.values());
 
     if (normalizedLeads.length === 0) {
       return NextResponse.json({
@@ -341,5 +369,9 @@ export async function POST(req: Request) {
       { error: err.message || 'An error occurred while syncing Google Sheets leads' },
       { status: 500 }
     );
+  } finally {
+    if (acquiredLocalMutexKey) {
+      inFlightSyncRoles.delete(acquiredLocalMutexKey);
+    }
   }
 }

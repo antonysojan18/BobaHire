@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import * as XLSX from 'xlsx';
@@ -571,7 +571,21 @@ export default function AdminDashboard() {
         };
       });
 
-      setCandidates(normalizedCandidates);
+      // Deduplicate by email on client as an extra safeguard against race duplicates
+      const uniqueMap = new Map<string, Candidate>();
+      for (const item of normalizedCandidates) {
+        const key = (item.email || '').toLowerCase().trim() || item.id;
+        const existing = uniqueMap.get(key);
+        if (!existing) {
+          uniqueMap.set(key, item);
+        } else if (!existing.resume_url && item.resume_url) {
+          uniqueMap.set(key, item);
+        } else if ((existing.ai_score ?? -1) < (item.ai_score ?? -1)) {
+          uniqueMap.set(key, item);
+        }
+      }
+
+      setCandidates(Array.from(uniqueMap.values()));
     }
   };
 
@@ -1066,7 +1080,7 @@ export default function AdminDashboard() {
   // 1. Fetch Universal Cloud Sync Settings from backend
   const fetchCloudSyncSettings = async () => {
     try {
-      const res = await fetch('/api/sync-settings');
+      const res = await fetch(`/api/sync-settings?t=${Date.now()}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data?.settings) {
@@ -1087,7 +1101,12 @@ export default function AdminDashboard() {
 
   // 3. Save Sheet URL for a role to Cloud
   const handleSaveSheetUrl = async (role: string, newUrl: string) => {
-    const trimmed = newUrl.trim();
+    let trimmed = newUrl.trim();
+    const secondHttp = trimmed.indexOf('https://', 8);
+    if (secondHttp !== -1) {
+      trimmed = trimmed.slice(0, secondHttp).trim();
+      setCurrentSheetUrlInput(trimmed);
+    }
     const currentCfg = syncSettings.sheets[role] || { autoSync: false, lastSyncTime: null, lastSyncCount: 0 };
 
     setSavingSheetRole(role);
@@ -1240,26 +1259,41 @@ export default function AdminDashboard() {
   };
 
 
+  const sheetSyncingRef = useRef(sheetSyncing);
+  const sheetPreviewingRef = useRef(sheetPreviewing);
+  const syncSettingsRef = useRef(syncSettings);
+  useEffect(() => {
+    sheetSyncingRef.current = sheetSyncing;
+    sheetPreviewingRef.current = sheetPreviewing;
+    syncSettingsRef.current = syncSettings;
+  }, [sheetSyncing, sheetPreviewing, syncSettings]);
+
+  const activeAutoSyncKey = Object.entries(syncSettings.sheets || {})
+    .filter(([, cfg]) => cfg?.autoSync && cfg?.sheetUrl?.trim())
+    .map(([role, cfg]) => `${role}:${cfg.sheetUrl.trim()}`)
+    .sort()
+    .join('|');
+
   // 6. Universal Background Polling Hook (respects Global Pause and independent per-role sheets)
   useEffect(() => {
-    if (syncSettings.isPaused) return;
-
-    // Check which roles have autoSync enabled and a valid URL
-    const activeRoles = Object.keys(syncSettings.sheets || {}).filter(
-      (role) => syncSettings.sheets[role]?.autoSync && syncSettings.sheets[role]?.sheetUrl?.trim()
-    );
-
-    if (activeRoles.length === 0) return;
+    if (syncSettings.isPaused || !activeAutoSyncKey) return;
 
     let isSubscribed = true;
 
     const runSilentSync = async () => {
-      if (sheetSyncing || sheetPreviewing || syncSettings.isPaused) return;
+      const latestSettings = syncSettingsRef.current;
+      if (sheetSyncingRef.current || sheetPreviewingRef.current || latestSettings.isPaused) return;
+
+      const activeRoles = Object.keys(latestSettings.sheets || {}).filter(
+        (role) => latestSettings.sheets[role]?.autoSync && latestSettings.sheets[role]?.sheetUrl?.trim()
+      );
+      if (activeRoles.length === 0) return;
+
       setIsSilentPolling(true);
 
       for (const role of activeRoles) {
-        if (!isSubscribed || syncSettings.isPaused) break;
-        const roleConfig = syncSettings.sheets[role];
+        if (!isSubscribed || syncSettingsRef.current.isPaused) break;
+        const roleConfig = syncSettingsRef.current.sheets[role];
         if (!roleConfig?.sheetUrl?.trim()) continue;
 
         try {
@@ -1296,17 +1330,17 @@ export default function AdminDashboard() {
       if (isSubscribed) setIsSilentPolling(false);
     };
 
-    // Immediate initial sync
+    // Immediate initial sync when auto-sync is enabled
     runSilentSync();
 
-    const intervalSec = Math.max(3, syncSettings.autoSyncInterval || 5);
+    const intervalSec = Math.max(5, syncSettings.autoSyncInterval || 5);
     const timer = setInterval(runSilentSync, intervalSec * 1000);
 
     return () => {
       isSubscribed = false;
       clearInterval(timer);
     };
-  }, [syncSettings, autoInviteToggle, sheetSyncing, sheetPreviewing]);
+  }, [syncSettings.isPaused, syncSettings.autoSyncInterval, activeAutoSyncKey, autoInviteToggle]);
 
   // 7. Manual Sync / Preview Handler for Current Active Role
   const handleSyncGoogleSheet = async (isPreview: boolean = false) => {
