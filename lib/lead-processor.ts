@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { getAppBaseUrl } from '@/lib/url';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
-import { sendEmailWithRetry, recordEmailSentInDb } from '@/lib/mail';
+import { sendEmailWithRetry } from '@/lib/mail';
 import { buildUploadUrl, renderCvInviteOrReminderEmail } from '@/lib/email-templates';
 
 export interface RawLeadData {
@@ -460,49 +460,115 @@ export async function processCandidateLead(
   const alreadyInvited =
     isExisting ||
     !!candidateData.questionnaire_data?.email_sent ||
+    !!candidateData.questionnaire_data?.email_claim_token ||
     !!candidateData.resume_url;
   const needsInvite = !alreadyInvited;
 
   if (shouldSendInvites && needsInvite) {
-    // A. Dispatch CV upload invite email
-    const { subject: inviteSubject, html: htmlContent } = renderCvInviteOrReminderEmail({
-      name,
-      role: screening.normalizedRole,
-      uploadUrl,
-      isReminder: false,
-    });
+    // Atomic claim: verify in DB and stamp email_claim_token BEFORE sending to prevent multi-instance duplicate emails
+    let claimGranted = false;
+    const claimToken = crypto.randomUUID();
+    try {
+      const { data: freshRow } = await supabase
+        .from('candidates')
+        .select('id, resume_url, questionnaire_data')
+        .eq('id', candidateData.id)
+        .single();
 
-    const gmailUser = process.env.GMAIL_USER || 'resume.ai2026@gmail.com';
-    const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+      const freshQ =
+        freshRow?.questionnaire_data &&
+        typeof freshRow.questionnaire_data === 'object' &&
+        !Array.isArray(freshRow.questionnaire_data)
+          ? freshRow.questionnaire_data
+          : {};
 
-    if (gmailUser && gmailPass) {
-      try {
-        await sendEmailWithRetry({
-          from: `"BobaLive Hiring Team" <${gmailUser}>`,
-          to: email,
-          subject: inviteSubject,
-          html: htmlContent,
-        });
-        emailDispatched = true;
-      } catch (mailErr) {
-        console.error('Nodemailer dispatch error:', mailErr);
+      if (!freshRow?.resume_url && !freshQ.email_sent && !freshQ.email_claim_token) {
+        await supabase
+          .from('candidates')
+          .update({
+            questionnaire_data: {
+              ...freshQ,
+              email_sent: true,
+              email_sent_at: new Date().toISOString(),
+              email_sent_count: 1,
+              last_email_action: 'invite',
+              email_claim_token: claimToken,
+            },
+          })
+          .eq('id', candidateData.id);
+
+        const { data: verifyRow } = await supabase
+          .from('candidates')
+          .select('questionnaire_data')
+          .eq('id', candidateData.id)
+          .single();
+
+        claimGranted = verifyRow?.questionnaire_data?.email_claim_token === claimToken;
       }
-    } else {
-      const resendApiKey = process.env.RESEND_API_KEY;
-      if (resendApiKey) {
-        const resend = new Resend(resendApiKey);
-        const { error: resendError } = await resend.emails.send({
-          from: 'onboarding@resend.dev',
-          to: email,
-          subject: inviteSubject,
-          html: htmlContent,
-        });
-        if (!resendError) emailDispatched = true;
-      }
+    } catch (claimErr) {
+      console.warn('Email claim check warning:', claimErr);
     }
 
-    if (emailDispatched) {
-      await recordEmailSentInDb({ candidateId: candidateData.id, email }, 'invite');
+    if (claimGranted) {
+      // A. Dispatch CV upload invite email
+      const { subject: inviteSubject, html: htmlContent } = renderCvInviteOrReminderEmail({
+        name,
+        role: screening.normalizedRole,
+        uploadUrl,
+        isReminder: false,
+      });
+
+      const gmailUser = process.env.GMAIL_USER || 'resume.ai2026@gmail.com';
+      const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+
+      if (gmailUser && gmailPass) {
+        try {
+          await sendEmailWithRetry({
+            from: `"BobaLive Hiring Team" <${gmailUser}>`,
+            to: email,
+            subject: inviteSubject,
+            html: htmlContent,
+          });
+          emailDispatched = true;
+        } catch (mailErr) {
+          console.error('Nodemailer dispatch error:', mailErr);
+        }
+      } else {
+        const resendApiKey = process.env.RESEND_API_KEY;
+        if (resendApiKey) {
+          const resend = new Resend(resendApiKey);
+          const { error: resendError } = await resend.emails.send({
+            from: 'onboarding@resend.dev',
+            to: email,
+            subject: inviteSubject,
+            html: htmlContent,
+          });
+          if (!resendError) emailDispatched = true;
+        }
+      }
+
+      // If email dispatch failed, release the claim so it doesn't falsely show as Sent
+      if (!emailDispatched) {
+        try {
+          const { data: rollbackRow } = await supabase
+            .from('candidates')
+            .select('questionnaire_data')
+            .eq('id', candidateData.id)
+            .single();
+          const rbQ = rollbackRow?.questionnaire_data || {};
+          await supabase
+            .from('candidates')
+            .update({
+              questionnaire_data: {
+                ...rbQ,
+                email_sent: false,
+                email_sent_count: 0,
+                email_claim_token: null,
+              },
+            })
+            .eq('id', candidateData.id);
+        } catch (_) {}
+      }
     }
 
     // B. Dispatch WhatsApp resume upload invite if phone number is available

@@ -308,7 +308,7 @@ export async function POST(req: Request) {
             residingCity: lead.residingCity,
             leadStatus: lead.leadStatus,
             fields: lead.fields,
-            sendInvites: sendInvites,
+            sendInvites: isAlreadySaved ? false : sendInvites,
           },
           req
         );
