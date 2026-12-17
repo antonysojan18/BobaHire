@@ -141,6 +141,30 @@ function UploadForm() {
         recordUpdated = Array.isArray(updatedRows) && updatedRows.length > 0;
       }
 
+      if (!recordUpdated && candidateEmail) {
+        const { data: emailMatches } = await supabase
+          .from('candidates')
+          .select('id')
+          .eq('email', candidateEmail.trim().toLowerCase())
+          .limit(1);
+
+        if (emailMatches && emailMatches.length > 0) {
+          const matchedId = emailMatches[0].id;
+          const { error: emailUpdErr } = await supabase
+            .from('candidates')
+            .update({
+              resume_url: resumeUrl,
+              status: 'reviewed',
+            })
+            .eq('id', matchedId);
+
+          if (!emailUpdErr) {
+            resolvedCandidateId = matchedId;
+            recordUpdated = true;
+          }
+        }
+      }
+
       if (!recordUpdated) {
         const { data: insertedRow, error: insertError } = await supabase
           .from('candidates')
